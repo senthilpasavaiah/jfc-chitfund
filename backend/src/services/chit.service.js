@@ -579,9 +579,12 @@ async function assignDraw(chitId, monthIndex, memberId, actingUserId, replaceExi
   if (memberId) {
     const winnerName = await getMemberName(memberId);
     const monthLabel = chitMonthLabel(chit.start_date, monthIndex);
-    for (const participant of participants) {
+    const { rows: allActiveMembers } = await query(
+      `SELECT id FROM members WHERE status != 'INACTIVE' ORDER BY name ASC`
+    );
+    for (const member of allActiveMembers) {
       await notificationService.dispatch({
-        memberId: participant.member_id,
+        memberId: member.id,
         channel: 'WHATSAPP',
         type: 'AUCTION_WON',
         subject: `${chit.ref_number} - ${monthLabel} draw result`,
@@ -729,10 +732,12 @@ async function performShuffle(chitId, monthIndex, memberIds, actingUserId) {
   const winnerName = await getMemberName(winnerId);
 
   const monthLabel = chitMonthLabel(chit.start_date, monthIndex);
-  const participants = await getParticipants(chitId);
-  for (const participant of participants) {
+  const { rows: allActiveMembers } = await query(
+    `SELECT id FROM members WHERE status != 'INACTIVE' ORDER BY name ASC`
+  );
+  for (const member of allActiveMembers) {
     await notificationService.dispatch({
-      memberId: participant.member_id,
+      memberId: member.id,
       channel: 'WHATSAPP',
       type: 'AUCTION_WON',
       subject: `${chit.ref_number} - ${monthLabel} draw result`,
