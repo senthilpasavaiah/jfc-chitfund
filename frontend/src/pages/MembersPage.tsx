@@ -3,18 +3,47 @@ import client from '../api/client';
 import type { Member } from '../types';
 import { useAuth } from '../context/AuthContext';
 
+type EditFormState = {
+  name: string;
+  mobileNumber: string;
+  whatsappNumber: string;
+  email: string;
+  aadhaarNumber: string;
+  status: Member['status'];
+  permanentAddress: string;
+  currentAddress: string;
+  notes: string;
+};
+
+function getApiErrorMessage(err: any, fallback: string): string {
+  const details = err?.response?.data?.details;
+  if (Array.isArray(details) && details.length > 0 && details[0]?.message) {
+    return `${err?.response?.data?.message || fallback}: ${details[0].message}`;
+  }
+  return err?.response?.data?.message || fallback;
+}
+
 export default function MembersPage() {
   const { user } = useAuth();
   const [members, setMembers] = useState<Member[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ name: '', mobileNumber: '', email: '', aadhaarNumber: '' });
   const [error, setError] = useState<string | null>(null);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [editForm, setEditForm] = useState<EditFormState | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const canManage = user?.role === 'ADMIN' || user?.role === 'MANAGER';
+  const isAdmin = user?.role === 'ADMIN';
 
   async function load() {
     setLoading(true);
+    setListError(null);
     try {
       const pageSize = 100;
       const first = await client.get('/members', { params: { page: 1, pageSize, search: search || undefined } });
@@ -26,6 +55,8 @@ export default function MembersPage() {
         )
       );
       setMembers([...firstPage.data, ...remaining.flatMap((res) => res.data.data)]);
+    } catch (err: any) {
+      setListError(getApiErrorMessage(err, 'Could not load members.'));
     } finally {
       setLoading(false);
     }
@@ -37,16 +68,120 @@ export default function MembersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
 
+  useEffect(() => {
+    if (!editingMember) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !savingEdit) closeEdit();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingMember, savingEdit]);
+
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     try {
       await client.post('/members', form);
       setForm({ name: '', mobileNumber: '', email: '', aadhaarNumber: '' });
       setShowForm(false);
+      setNotice('Member added successfully.');
       load();
     } catch (err: any) {
-      setError(err?.response?.data?.message || 'Could not add member.');
+      setError(getApiErrorMessage(err, 'Could not add member.'));
+    }
+  }
+
+  function openEdit(member: Member) {
+    setEditError(null);
+    setNotice(null);
+    setEditingMember(member);
+    setEditForm({
+      name: member.name || '',
+      mobileNumber: member.mobileNumber || '',
+      whatsappNumber: member.whatsappNumber || '',
+      email: member.email || '',
+      aadhaarNumber: '',
+      status: member.status,
+      permanentAddress: member.permanentAddress || '',
+      currentAddress: member.currentAddress || '',
+      notes: member.notes || '',
+    });
+  }
+
+  function closeEdit() {
+    setEditingMember(null);
+    setEditForm(null);
+    setEditError(null);
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingMember || !editForm) return;
+    setEditError(null);
+
+    const name = editForm.name.trim();
+    const mobileNumber = editForm.mobileNumber.trim();
+    const aadhaarNumber = editForm.aadhaarNumber.trim();
+
+    if (name.length < 2) {
+      setEditError('Name must be at least 2 characters.');
+      return;
+    }
+    if (!/^[0-9]{10}$/.test(mobileNumber)) {
+      setEditError('Mobile number must be a 10-digit number.');
+      return;
+    }
+    if (aadhaarNumber && !/^[0-9]{12}$/.test(aadhaarNumber)) {
+      setEditError('Aadhaar number must be exactly 12 digits (or leave blank to keep existing).');
+      return;
+    }
+
+    const payload: Record<string, string | null> = {
+      name,
+      mobileNumber,
+      whatsappNumber: editForm.whatsappNumber.trim() || null,
+      email: editForm.email.trim() || null,
+      status: editForm.status,
+      permanentAddress: editForm.permanentAddress.trim() || null,
+      currentAddress: editForm.currentAddress.trim() || null,
+      notes: editForm.notes.trim() || null,
+    };
+    if (aadhaarNumber) {
+      payload.aadhaarNumber = aadhaarNumber;
+    }
+
+    setSavingEdit(true);
+    try {
+      await client.patch(`/members/${editingMember.id}`, payload);
+      const updatedName = name;
+      closeEdit();
+      setNotice(`${updatedName}'s details updated.`);
+      await load();
+    } catch (err: any) {
+      setEditError(getApiErrorMessage(err, 'Could not update member.'));
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDeleteMember(member: Member) {
+    const confirmed = window.confirm(
+      `Delete (deactivate) ${member.name}?\n\nThey will be marked INACTIVE while keeping all chit, payment, and audit history intact. You can reactivate them anytime using Edit.`
+    );
+    if (!confirmed) return;
+
+    setListError(null);
+    setNotice(null);
+    setDeletingId(member.id);
+    try {
+      await client.delete(`/members/${member.id}`);
+      setNotice(`${member.name} has been deactivated.`);
+      await load();
+    } catch (err: any) {
+      setListError(getApiErrorMessage(err, 'Could not delete member.'));
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -73,8 +208,26 @@ export default function MembersPage() {
         )}
       </div>
 
+      {notice && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="text-xs font-medium hover:underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {listError && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          <span>{listError}</span>
+          <button type="button" onClick={() => setListError(null)} className="text-xs font-medium hover:underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {showForm && (
-        <form onSubmit={handleAddMember} className="ledger-card p-5 grid grid-cols-2 gap-4">
+        <form onSubmit={handleAddMember} className="ledger-card p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <input
             required
             placeholder="Full name"
@@ -101,8 +254,8 @@ export default function MembersPage() {
             onChange={(e) => setForm({ ...form, aadhaarNumber: e.target.value })}
             className="rounded-lg border border-line px-3 py-2 text-sm"
           />
-          {error && <p className="col-span-2 text-sm text-danger">{error}</p>}
-          <button type="submit" className="col-span-2 rounded-lg bg-gold text-navy py-2 text-sm font-medium">
+          {error && <p className="sm:col-span-2 text-sm text-danger">{error}</p>}
+          <button type="submit" className="sm:col-span-2 rounded-lg bg-gold text-navy py-2 text-sm font-medium cursor-pointer">
             Save member
           </button>
         </form>
@@ -117,7 +270,7 @@ export default function MembersPage() {
 
       <div className="ledger-card overflow-hidden">
         <div className="table-scroll">
-        <table className="w-full min-w-[720px] text-sm">
+        <table className="w-full min-w-[780px] text-sm">
           <thead className="bg-navy-light text-white text-xs uppercase tracking-wide">
             <tr>
               <th className="text-left px-4 py-3">Name</th>
@@ -161,12 +314,32 @@ export default function MembersPage() {
                   </td>
                   {canManage && (
                     <td className="px-4 py-3">
-                      <button
-                        onClick={() => handleResetPassword(m.id, m.name)}
-                        className="text-xs text-navy bg-navy/10 px-2.5 py-1 rounded-md cursor-pointer hover:bg-navy/20 transition-colors whitespace-nowrap"
-                      >
-                        Reset Password
-                      </button>
+                      <div className="flex items-center gap-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(m)}
+                          className="text-xs text-navy bg-gold/25 px-2.5 py-1 rounded-md cursor-pointer hover:bg-gold/40 transition-colors"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleResetPassword(m.id, m.name)}
+                          className="text-xs text-navy bg-navy/10 px-2.5 py-1 rounded-md cursor-pointer hover:bg-navy/20 transition-colors"
+                        >
+                          Reset Password
+                        </button>
+                        {isAdmin && m.status !== 'INACTIVE' && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMember(m)}
+                            disabled={deletingId === m.id}
+                            className="text-xs text-danger bg-danger/10 px-2.5 py-1 rounded-md cursor-pointer hover:bg-danger/20 transition-colors disabled:opacity-50"
+                          >
+                            {deletingId === m.id ? 'Deleting…' : 'Delete'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -176,6 +349,153 @@ export default function MembersPage() {
         </table>
         </div>
       </div>
+
+      {editingMember && editForm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => { if (!savingEdit) closeEdit(); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-member-title"
+            className="ledger-card w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4 bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-line pb-3">
+              <div>
+                <h2 id="edit-member-title" className="text-lg font-semibold text-navy">Edit member</h2>
+                <p className="text-xs text-ink-muted">Update details for {editingMember.name}.</p>
+              </div>
+              <button
+                type="button"
+                onClick={closeEdit}
+                disabled={savingEdit}
+                className="text-sm text-ink-muted hover:text-navy cursor-pointer px-2 py-1"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium text-ink-muted">Full name</span>
+                <input
+                  required
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium text-ink-muted">Mobile number (10 digits)</span>
+                <input
+                  required
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={editForm.mobileNumber}
+                  onChange={(e) => setEditForm({ ...editForm, mobileNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm font-tabular"
+                />
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium text-ink-muted">WhatsApp number (optional)</span>
+                <input
+                  value={editForm.whatsappNumber}
+                  onChange={(e) => setEditForm({ ...editForm, whatsappNumber: e.target.value })}
+                  placeholder="Same as mobile if blank"
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm font-tabular"
+                />
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium text-ink-muted">Email (optional)</span>
+                <input
+                  type="email"
+                  value={editForm.email}
+                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium text-ink-muted">Status</span>
+                <select
+                  value={editForm.status}
+                  onChange={(e) => setEditForm({ ...editForm, status: e.target.value as Member['status'] })}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm bg-white"
+                >
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="INACTIVE">INACTIVE</option>
+                  <option value="SUSPENDED">SUSPENDED</option>
+                </select>
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium text-ink-muted">New Aadhaar (optional, 12 digits)</span>
+                <input
+                  inputMode="numeric"
+                  maxLength={12}
+                  value={editForm.aadhaarNumber}
+                  onChange={(e) => setEditForm({ ...editForm, aadhaarNumber: e.target.value.replace(/\D/g, '').slice(0, 12) })}
+                  placeholder={`Keep ${editingMember.aadhaarMasked}`}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm font-tabular"
+                />
+              </label>
+
+              <label className="space-y-1 text-sm sm:col-span-2">
+                <span className="text-xs font-medium text-ink-muted">Permanent address (optional)</span>
+                <input
+                  value={editForm.permanentAddress}
+                  onChange={(e) => setEditForm({ ...editForm, permanentAddress: e.target.value })}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="space-y-1 text-sm sm:col-span-2">
+                <span className="text-xs font-medium text-ink-muted">Current address (optional)</span>
+                <input
+                  value={editForm.currentAddress}
+                  onChange={(e) => setEditForm({ ...editForm, currentAddress: e.target.value })}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="space-y-1 text-sm sm:col-span-2">
+                <span className="text-xs font-medium text-ink-muted">Notes (optional)</span>
+                <textarea
+                  rows={2}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  className="w-full rounded-lg border border-line px-3 py-2 text-sm"
+                />
+              </label>
+
+              {editError && <p className="sm:col-span-2 text-sm text-danger">{editError}</p>}
+
+              <div className="sm:col-span-2 flex items-center justify-end gap-3 pt-2 border-t border-line">
+                <button
+                  type="button"
+                  onClick={closeEdit}
+                  disabled={savingEdit}
+                  className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink-muted hover:bg-paper cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="rounded-lg bg-gold text-navy px-4 py-2 text-sm font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {savingEdit ? 'Saving…' : 'Save changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
