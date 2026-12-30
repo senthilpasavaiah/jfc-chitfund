@@ -74,10 +74,15 @@ async function dispatch({ memberId, channel, type, subject = null, body, created
 
   // Always attempt Web Push delivery if the member has opted in (free, no Meta API needed).
   if (memberId) {
+    const pushTitle = metadata?.pushTitle
+      || (type === 'AUCTION_WON' ? `🎉 ${subject || 'Chit Draw Result'}` : subject)
+      || (type === 'PAYMENT_REMINDER' ? 'JFC Chit Payment Due' : 'JFC Chit Fund');
+    const pushBody = metadata?.pushBody || body;
+
     await pushNotificationService.sendToMember({
       memberId,
-      title: subject || (type === 'PAYMENT_REMINDER' ? 'JFC Chit Payment Reminder' : 'JFC Chit Fund'),
-      body,
+      title: pushTitle,
+      body: pushBody,
       type,
       whatsappText: type === 'PAYMENT_REMINDER'
         ? `Hi, I received the JFC Chit Fund payment reminder (${subject || 'Monthly Chit'}).`

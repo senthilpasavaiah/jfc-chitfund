@@ -19,9 +19,16 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(payload.title, {
       body: payload.body,
       icon: '/jfc-logo.png',
-      badge: '/jfc-logo.png',
+      badge: '/jfc-badge.svg',
       tag: payload.tag,
+      renotify: true,
       data: { url: payload.url },
+      actions: [
+        {
+          action: 'whatsapp',
+          title: '💬 Open WhatsApp',
+        },
+      ],
     })
   );
 });

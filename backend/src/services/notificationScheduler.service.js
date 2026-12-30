@@ -149,6 +149,8 @@ async function runPaymentReminders(now = new Date()) {
         body: `Your ${monthLabel} payment for ${chit.ref_number} is pending. Pending contributions: ${contributionLines}. Total pending: ₹${pendingTotal.toLocaleString('en-IN')}. If you pay all listed contributions together, one cumulative payment can cover them all; the system will record each contribution separately. Please complete the payment by the 15th.\n\nWhatsApp actions: use the buttons, or reply PAY_LATER if you need more time.`,
         createdById: adminId,
         metadata: {
+          pushTitle: `${chit.ref_number} • ${monthLabel} Due`,
+          pushBody: `Pending: ₹${pendingTotal.toLocaleString('en-IN')} (${member.pendingContributions.length} ${member.pendingContributions.length === 1 ? 'chit' : 'chits'}). Please pay by 15th.`,
           bodyParameters: [member.name || '', pendingTotal.toLocaleString('en-IN'), chit.ref_number || '', monthLabel || ''],
           buttonPayloads: [
             `JFC_ACTION:${chit.id}:${monthIndex}:NOT_YET`,
