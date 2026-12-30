@@ -2,20 +2,41 @@ import { useEffect, useMemo, useState } from 'react';
 import client from '../api/client';
 import type { NotificationRow, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { isWebPushSupported, subscribeBrowserToPush } from '../utils/webPush';
 
-const CHANNEL_LABEL: Record<string, string> = { SMS: 'Portal', WHATSAPP: 'Portal', EMAIL: 'Portal', PUSH: 'Portal' };
+type PushMemberStatus = {
+  id: string;
+  name: string;
+  mobileNumber: string | null;
+  whatsappNumber: string | null;
+  status: string;
+  deviceCount: number;
+  acceptedAt: string | null;
+  pushEnabled: boolean;
+};
+
+type PushOptInStats = {
+  totalMembers: number;
+  acceptedCount: number;
+  pendingCount: number;
+  adminWhatsappNumber: string;
+  members: PushMemberStatus[];
+};
+
+const CHANNEL_LABEL: Record<string, string> = { SMS: 'Portal + Push', WHATSAPP: 'Portal + Push', EMAIL: 'Portal + Push', PUSH: 'Portal + Push' };
 const STATUS_STYLES: Record<string, string> = {
   LOGGED: 'bg-line text-ink-muted',
   PENDING: 'bg-gold/15 text-gold-dim',
   FAILED: 'bg-danger/10 text-danger',
 };
 
-// The current application is Portal-only. Keep the legacy API channel value internally for backward compatibility.
+// Keep the legacy API channel value internally for backward compatibility while also dispatching Web Push.
 const EMPTY_FORM = { memberIds: [] as string[], allMembers: false, channel: 'WHATSAPP', subject: '', body: '' };
 
 export default function NotificationsPage() {
   const { user } = useAuth();
   const canCreate = user?.role === 'ADMIN';
+  const canViewStats = user?.role === 'ADMIN' || user?.role === 'MANAGER';
 
   const [notifications, setNotifications] = useState<NotificationRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +46,14 @@ export default function NotificationsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pushStats, setPushStats] = useState<PushOptInStats | null>(null);
+  const [showPushMembers, setShowPushMembers] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [enablingDevice, setEnablingDevice] = useState(false);
+  const [devicePushNotice, setDevicePushNotice] = useState<string | null>(null);
+  const [devicePushError, setDevicePushError] = useState<string | null>(null);
+
+  const optInUrl = typeof window !== 'undefined' ? `${window.location.origin}/enable-notifications` : '/enable-notifications';
 
   function load() {
     client
@@ -33,7 +62,19 @@ export default function NotificationsPage() {
       .catch((err) => setError(err?.response?.status === 403 ? "You don't have access to view notifications." : 'Could not load notifications.'));
   }
 
-  useEffect(load, []);
+  function loadPushStats() {
+    if (!canViewStats) return;
+    client
+      .get('/push/stats')
+      .then((res) => setPushStats(res.data.data))
+      .catch(() => {});
+  }
+
+  useEffect(() => {
+    load();
+    loadPushStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canViewStats]);
 
   useEffect(() => {
     if (canCreate && showForm && members.length === 0) {
@@ -47,16 +88,50 @@ export default function NotificationsPage() {
               client.get('/members', { params: { page: index + 2, pageSize: 100 } })
             )
           );
-          setMembers([
+          const all: Member[] = [
             ...firstPage.data,
             ...remaining.flatMap((res) => res.data.data),
-          ]);
+          ];
+          setMembers(all.filter((m) => m.status !== 'INACTIVE'));
         } catch {
           setFormError('Could not load members. Please try again.');
         }
       })();
     }
   }, [canCreate, showForm, members.length]);
+
+  async function handleCopyOptInLink() {
+    try {
+      await navigator.clipboard.writeText(optInUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      window.prompt('Copy this link and share it with members:', optInUrl);
+    }
+  }
+
+  async function handleEnableThisDevice() {
+    setDevicePushNotice(null);
+    setDevicePushError(null);
+    if (!isWebPushSupported()) {
+      setDevicePushError('Push notifications are not supported in this browser.');
+      return;
+    }
+    setEnablingDevice(true);
+    try {
+      const cfg = await client.get('/push/config');
+      const vapidPublicKey = cfg.data?.data?.vapidPublicKey;
+      if (!vapidPublicKey) throw new Error('Push configuration is not available.');
+      const subscription = await subscribeBrowserToPush(vapidPublicKey);
+      await client.post('/push/subscribe', { subscription });
+      setDevicePushNotice('Push notifications enabled on this device! Tapping a notification will open WhatsApp.');
+      loadPushStats();
+    } catch (err: any) {
+      setDevicePushError(err?.response?.data?.message || err?.message || 'Could not enable push notifications.');
+    } finally {
+      setEnablingDevice(false);
+    }
+  }
 
   const selectedCount = form.allMembers ? members.length : form.memberIds.length;
   const selectedLabel = useMemo(() => {
@@ -122,18 +197,146 @@ export default function NotificationsPage() {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <p className="text-ink-muted text-sm">
-          Common portal announcements are visible to every member. Payment reminders and chit draw/request notifications are visible only to the relevant member or chit participants.
-          External WhatsApp/SMS/Email delivery is not enabled yet; notifications are currently recorded in the portal.
+          Chit payment reminders (1st–15th) go only to contributing members. General announcements go to all members (or selected recipients). Tapping any push notification opens WhatsApp directly.
         </p>
-        {canCreate && (
-          <button
-            onClick={() => setShowForm((s) => !s)}
-            className="rounded-lg bg-navy text-white px-4 py-2 text-sm font-medium hover:bg-navy-light transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {showForm ? 'Cancel' : '+ New notification'}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {user?.memberId && (
+            <button
+              type="button"
+              onClick={handleEnableThisDevice}
+              disabled={enablingDevice}
+              className="rounded-lg border border-navy/30 bg-white text-navy px-3 py-2 text-xs font-medium hover:bg-navy/5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+            >
+              {enablingDevice ? 'Enabling…' : 'Enable Push on This Device'}
+            </button>
+          )}
+          {canCreate && (
+            <button
+              onClick={() => setShowForm((s) => !s)}
+              className="rounded-lg bg-navy text-white px-4 py-2 text-sm font-medium hover:bg-navy-light transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {showForm ? 'Cancel' : '+ New notification'}
+            </button>
+          )}
+        </div>
       </div>
+
+      {devicePushNotice && (
+        <div className="rounded-lg border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
+          {devicePushNotice}
+        </div>
+      )}
+      {devicePushError && (
+        <div className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          {devicePushError}
+        </div>
+      )}
+
+      {canViewStats && (
+        <div className="ledger-card p-4 sm:p-5 space-y-4 bg-white">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-navy">Shareable Notification Opt-In Link (For WhatsApp Group)</h2>
+              <p className="text-xs text-ink-muted">
+                Share this link in your member WhatsApp group. Members can tap it and allow notifications without logging in.
+              </p>
+              <p className="text-xs font-mono text-navy bg-paper px-2.5 py-1.5 rounded border border-line break-all">
+                {optInUrl}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyOptInLink}
+                className="rounded-lg border border-line bg-paper px-3 py-2 text-xs font-medium text-navy hover:bg-navy/5 cursor-pointer"
+              >
+                {copiedLink ? 'Copied!' : 'Copy Link'}
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(`JFC Chit Fund: Please click this link and tap "Enable Notifications" using your registered mobile number to receive monthly chit reminders and announcements:\n${optInUrl}`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg bg-success text-white px-3 py-2 text-xs font-medium hover:opacity-90 transition-opacity"
+              >
+                Share on WhatsApp
+              </a>
+            </div>
+          </div>
+
+          {pushStats && (
+            <div className="border-t border-line pt-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="rounded-full bg-success/10 text-success px-3 py-1 font-medium">
+                    Accepted: {pushStats.acceptedCount} / {pushStats.totalMembers} members
+                  </span>
+                  <span className="rounded-full bg-gold/15 text-gold-dim px-3 py-1 font-medium">
+                    Pending: {pushStats.pendingCount}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={loadPushStats}
+                    className="text-xs text-ink-muted hover:text-navy cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPushMembers((v) => !v)}
+                    className="text-xs font-medium text-navy hover:underline cursor-pointer"
+                  >
+                    {showPushMembers ? 'Hide member status' : 'View member status'}
+                  </button>
+                </div>
+              </div>
+
+              {showPushMembers && (
+                <div className="max-h-72 overflow-y-auto rounded-lg border border-line divide-y divide-line text-xs">
+                  {pushStats.members.map((m) => {
+                    const memberPhone = (m.whatsappNumber || m.mobileNumber || '').replace(/\D/g, '').slice(-10);
+                    const waMemberUrl = memberPhone
+                      ? `https://wa.me/91${memberPhone}?text=${encodeURIComponent(`Hi ${m.name}, please click this link and enable JFC Chit Fund notifications:\n${optInUrl}`)}`
+                      : null;
+                    return (
+                      <div key={m.id} className="flex items-center justify-between gap-3 px-3 py-2 bg-white">
+                        <div>
+                          <span className="font-medium text-ink">{m.name}</span>
+                          <span className="ml-2 text-ink-muted font-tabular">{m.mobileNumber || '—'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {m.pushEnabled ? (
+                            <span className="rounded-full bg-success/10 text-success px-2.5 py-0.5 font-medium">
+                              Accepted {m.acceptedAt ? `(${new Date(m.acceptedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})` : ''}
+                            </span>
+                          ) : (
+                            <>
+                              <span className="rounded-full bg-line text-ink-muted px-2.5 py-0.5 font-medium">
+                                Not yet
+                              </span>
+                              {waMemberUrl && (
+                                <a
+                                  href={waMemberUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-navy font-medium hover:underline"
+                                >
+                                  Send link
+                                </a>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {showForm && canCreate && (
         <form onSubmit={handleSend} className="ledger-card p-5 space-y-4">

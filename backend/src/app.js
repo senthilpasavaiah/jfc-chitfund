@@ -26,6 +26,7 @@ const notificationRoutes = require('./routes/notification.routes');
 const documentRoutes = require('./routes/document.routes');
 const whatsappPaymentActionRoutes = require('./routes/whatsappPaymentAction.routes');
 const whatsappWebhookRoutes = require('./routes/whatsappWebhook.routes');
+const pushNotificationRoutes = require('./routes/pushNotification.routes');
 
 const app = express();
 
@@ -97,6 +98,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/whatsapp/payment-actions', whatsappPaymentActionRoutes);
 app.use('/api/whatsapp', whatsappWebhookRoutes);
+app.use('/api/push', pushNotificationRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

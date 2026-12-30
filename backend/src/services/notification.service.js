@@ -17,6 +17,7 @@ const ApiError = require('../utils/ApiError');
  * the inserted `status` from LOGGED to PENDING/SENT/FAILED accordingly.
  */
 const whatsappProvider = require('./whatsapp.provider');
+const pushNotificationService = require('./pushNotification.service');
 
 async function dispatch({ memberId, channel, type, subject = null, body, createdById, metadata = {} }) {
   const { rows } = await query(
@@ -69,6 +70,19 @@ async function dispatch({ memberId, channel, type, subject = null, body, created
       console.error('[whatsapp] notification delivery failed:', error.message);
       return updated[0] || notification;
     }
+  }
+
+  // Always attempt Web Push delivery if the member has opted in (free, no Meta API needed).
+  if (memberId) {
+    await pushNotificationService.sendToMember({
+      memberId,
+      title: subject || (type === 'PAYMENT_REMINDER' ? 'JFC Chit Payment Reminder' : 'JFC Chit Fund'),
+      body,
+      type,
+      whatsappText: type === 'PAYMENT_REMINDER'
+        ? `Hi, I received the JFC Chit Fund payment reminder (${subject || 'Monthly Chit'}).`
+        : `${subject ? `${subject}: ` : ''}${body}`,
+    });
   }
 
   return notification;
@@ -139,7 +153,7 @@ async function create({ memberId, memberIds, allMembers = false, channel, subjec
   const cleanSubject = subject && subject.trim() ? subject.trim() : null;
   const cleanBody = body.trim();
 
-  return withTransaction(async (client) => {
+  const createdRows = await withTransaction(async (client) => {
     // A common/general notification is stored once with no member_id, so every
     // authenticated member can see it. Selected notifications remain one row
     // per recipient and are visible only to that recipient.
@@ -165,6 +179,23 @@ async function create({ memberId, memberIds, allMembers = false, channel, subjec
     }
     return created;
   });
+
+  if (allMembers) {
+    await pushNotificationService.sendToAllActiveMembers({
+      title: cleanSubject || 'JFC Chit Fund Announcement',
+      body: cleanBody,
+      type: 'GENERAL',
+    });
+  } else if (recipientIds.length) {
+    await pushNotificationService.sendToMembers({
+      memberIds: recipientIds,
+      title: cleanSubject || 'JFC Chit Fund Notification',
+      body: cleanBody,
+      type: 'GENERAL',
+    });
+  }
+
+  return createdRows;
 }
 
 async function remove(id) {

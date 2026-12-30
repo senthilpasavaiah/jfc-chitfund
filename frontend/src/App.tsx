@@ -15,6 +15,7 @@ import ReportsPage from './pages/ReportsPage';
 import CalculatorPage from './pages/CalculatorPage';
 import ProfilePage from './pages/ProfilePage';
 import ActivityLogPage from './pages/ActivityLogPage';
+import EnableNotificationsPage from './pages/EnableNotificationsPage';
 import ActivityTracker from './components/ActivityTracker';
 
 export default function App() {
@@ -24,6 +25,7 @@ export default function App() {
         <ActivityTracker />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/enable-notifications" element={<EnableNotificationsPage />} />
           <Route
             path="/"
             element={
