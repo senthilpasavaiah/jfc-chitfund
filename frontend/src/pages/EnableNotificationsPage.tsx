@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import client from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -10,6 +10,10 @@ import {
 
 export default function EnableNotificationsPage() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const inviteMemberId = searchParams.get('m') || '';
+
+  const [invitedMember, setInvitedMember] = useState<{ id: string; name: string } | null>(null);
   const [mobileNumber, setMobileNumber] = useState('');
   const [vapidPublicKey, setVapidPublicKey] = useState('');
   const [adminWhatsapp, setAdminWhatsapp] = useState('919886913229');
@@ -22,19 +26,28 @@ export default function EnableNotificationsPage() {
   const supported = isWebPushSupported();
 
   useEffect(() => {
-    client
-      .get('/push/config')
-      .then((res) => {
-        setVapidPublicKey(res.data?.data?.vapidPublicKey || '');
-        if (res.data?.data?.adminWhatsappNumber) {
-          setAdminWhatsapp(res.data.data.adminWhatsappNumber);
-        }
-      })
+    const configReq = client.get('/push/config').then((res) => {
+      setVapidPublicKey(res.data?.data?.vapidPublicKey || '');
+      if (res.data?.data?.adminWhatsappNumber) {
+        setAdminWhatsapp(res.data.data.adminWhatsappNumber);
+      }
+    });
+
+    const memberReq = inviteMemberId
+      ? client
+          .get('/push/member-preview', { params: { m: inviteMemberId } })
+          .then((res) => setInvitedMember(res.data?.data || null))
+          .catch(() => {
+            setInvitedMember(null);
+          })
+      : Promise.resolve();
+
+    Promise.all([configReq, memberReq])
       .catch(() => {
         setError('Could not load notification configuration. Please try again later.');
       })
       .finally(() => setLoadingConfig(false));
-  }, []);
+  }, [inviteMemberId]);
 
   async function handleEnable(e: React.FormEvent) {
     e.preventDefault();
@@ -49,23 +62,30 @@ export default function EnableNotificationsPage() {
       return;
     }
 
-    const useLoggedInMember = Boolean(user?.memberId && !mobileNumber.trim());
-    const cleanPhone = mobileNumber.replace(/\D/g, '').slice(-10);
+    const useInvitedMember = Boolean(invitedMember?.id);
+    const useLoggedInMember = Boolean(!useInvitedMember && user?.memberId && !mobileNumber.trim());
+    const cleanDigits = mobileNumber.replace(/\D/g, '').replace(/^0+/, '');
 
-    if (!useLoggedInMember && !/^[0-9]{10}$/.test(cleanPhone)) {
-      setError('Please enter your 10-digit registered mobile or WhatsApp number.');
+    if (!useInvitedMember && !useLoggedInMember && !/^[0-9]{7,15}$/.test(cleanDigits)) {
+      setError('Please enter your registered mobile or WhatsApp number (7–15 digits, with country code if outside India).');
       return;
     }
 
     setSubmitting(true);
     try {
       const subscription = await subscribeBrowserToPush(vapidPublicKey);
-      if (useLoggedInMember) {
+      if (useInvitedMember && invitedMember) {
+        const res = await client.post('/push/subscribe-public', {
+          memberId: invitedMember.id,
+          subscription,
+        });
+        setSuccessMember(res.data?.data?.memberName || invitedMember.name);
+      } else if (useLoggedInMember) {
         const res = await client.post('/push/subscribe', { subscription });
         setSuccessMember(res.data?.data?.memberName || user?.name || 'Member');
       } else {
         const res = await client.post('/push/subscribe-public', {
-          mobileNumber: cleanPhone,
+          mobileNumber: cleanDigits,
           subscription,
         });
         setSuccessMember(res.data?.data?.memberName || 'Member');
@@ -125,29 +145,42 @@ export default function EnableNotificationsPage() {
           </div>
         ) : (
           <form onSubmit={handleEnable} className="space-y-4">
-            <p className="text-sm text-ink-muted">
-              Enter your registered 10-digit mobile / WhatsApp number and tap <strong>Enable Notifications</strong>, then tap <strong>Allow</strong> when your browser asks.
-            </p>
-
-            {user?.memberId && (
-              <div className="rounded-lg bg-navy/5 px-3 py-2 text-xs text-navy">
-                Logged in as <strong>{user.name || user.phone}</strong>. Leave mobile blank to use your account, or enter a 10-digit number below.
+            {invitedMember ? (
+              <div className="rounded-lg bg-navy/5 border border-navy/15 px-4 py-3 text-sm text-navy space-y-1">
+                <p>
+                  Welcome, <strong>{invitedMember.name}</strong>!
+                </p>
+                <p className="text-xs text-ink-muted">
+                  Tap <strong>Enable Notifications</strong> below and tap <strong>Allow</strong> when your browser asks.
+                </p>
               </div>
-            )}
+            ) : (
+              <>
+                <p className="text-sm text-ink-muted">
+                  Enter your registered mobile / WhatsApp number (with country code if outside India) and tap <strong>Enable Notifications</strong>, then tap <strong>Allow</strong> when your browser asks.
+                </p>
 
-            <label className="block space-y-1 text-sm">
-              <span className="text-xs font-medium text-ink-muted">Registered Mobile / WhatsApp Number</span>
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={10}
-                placeholder="10-digit mobile number (e.g. 9886913229)"
-                value={mobileNumber}
-                onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                required={!user?.memberId}
-                className="w-full rounded-lg border border-line px-3 py-2.5 text-sm font-tabular"
-              />
-            </label>
+                {user?.memberId && (
+                  <div className="rounded-lg bg-navy/5 px-3 py-2 text-xs text-navy">
+                    Logged in as <strong>{user.name || user.phone}</strong>. Leave mobile blank to use your account, or enter your number below.
+                  </div>
+                )}
+
+                <label className="block space-y-1 text-sm">
+                  <span className="text-xs font-medium text-ink-muted">Registered Mobile / WhatsApp Number</span>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    maxLength={20}
+                    placeholder="e.g. 9886913229 or +971501234567"
+                    value={mobileNumber}
+                    onChange={(e) => setMobileNumber(e.target.value.replace(/[^0-9+\s-]/g, '').slice(0, 20))}
+                    required={!user?.memberId}
+                    className="w-full rounded-lg border border-line px-3 py-2.5 text-sm font-tabular"
+                  />
+                </label>
+              </>
+            )}
 
             {error && (
               <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">

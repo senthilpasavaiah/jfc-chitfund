@@ -295,15 +295,17 @@ export default function NotificationsPage() {
               {showPushMembers && (
                 <div className="max-h-72 overflow-y-auto rounded-lg border border-line divide-y divide-line text-xs">
                   {pushStats.members.map((m) => {
-                    const memberPhone = (m.whatsappNumber || m.mobileNumber || '').replace(/\D/g, '').slice(-10);
-                    const waMemberUrl = memberPhone
-                      ? `https://wa.me/91${memberPhone}?text=${encodeURIComponent(`Hi ${m.name}, please click this link and enable JFC Chit Fund notifications:\n${optInUrl}`)}`
+                    const rawDigits = (m.whatsappNumber || m.mobileNumber || '').replace(/\D/g, '').replace(/^0+/, '');
+                    const waDigits = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
+                    const personalLink = `${optInUrl}?m=${m.id}`;
+                    const waMemberUrl = waDigits
+                      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(`Hi ${m.name}, please click your personal link and tap "Enable Notifications" for JFC Chit Fund:\n${personalLink}`)}`
                       : null;
                     return (
                       <div key={m.id} className="flex items-center justify-between gap-3 px-3 py-2 bg-white">
                         <div>
                           <span className="font-medium text-ink">{m.name}</span>
-                          <span className="ml-2 text-ink-muted font-tabular">{m.mobileNumber || '—'}</span>
+                          <span className="ml-2 text-ink-muted font-tabular">{m.whatsappNumber || m.mobileNumber || '—'}</span>
                         </div>
                         <div className="flex items-center gap-2">
                           {m.pushEnabled ? (
@@ -320,7 +322,7 @@ export default function NotificationsPage() {
                                   href={waMemberUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-navy font-medium hover:underline"
+                                  className="rounded bg-success/10 text-success px-2.5 py-1 font-medium hover:bg-success/20 transition-colors"
                                 >
                                   Send link
                                 </a>

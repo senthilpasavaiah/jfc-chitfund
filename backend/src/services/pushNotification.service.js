@@ -20,10 +20,17 @@ function buildWhatsAppUrl(message) {
   return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
 }
 
-function normalizePhone10(value) {
-  const digits = String(value || '').replace(/[^0-9]/g, '');
-  if (digits.length >= 10) return digits.slice(-10);
-  return digits;
+function normalizeDigits(value) {
+  return String(value || '').replace(/[^0-9]/g, '');
+}
+
+async function getMemberPreviewForOptIn(memberId) {
+  if (!memberId) return null;
+  const { rows } = await query(
+    `SELECT id, name FROM members WHERE id = $1 AND status != 'INACTIVE' LIMIT 1`,
+    [memberId]
+  );
+  return rows[0] || null;
 }
 
 async function ensureSchema() {
@@ -144,22 +151,31 @@ async function upsertSubscription({ memberId, subscription, userAgent = null }) 
 }
 
 async function subscribeByMobile({ mobileNumber, subscription, userAgent = null }) {
-  const normalized10 = normalizePhone10(mobileNumber);
-  if (!/^[0-9]{10}$/.test(normalized10)) {
-    throw ApiError.badRequest('Please enter a valid 10-digit registered mobile or WhatsApp number.');
+  const digits = normalizeDigits(mobileNumber).replace(/^0+/, '');
+  if (!/^[0-9]{7,15}$/.test(digits)) {
+    throw ApiError.badRequest('Please enter a valid registered mobile or WhatsApp number (with country code if outside India).');
   }
 
+  const suffix = digits.length >= 8 ? digits.slice(-8) : digits;
   const { rows } = await query(
     `SELECT id, name
      FROM members
      WHERE status != 'INACTIVE'
        AND (
-         RIGHT(regexp_replace(COALESCE(mobile_number, ''), '[^0-9]', '', 'g'), 10) = $1
-         OR RIGHT(regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g'), 10) = $1
+         regexp_replace(COALESCE(mobile_number, ''), '[^0-9]', '', 'g') = $1
+         OR regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g') = $1
+         OR RIGHT(regexp_replace(COALESCE(mobile_number, ''), '[^0-9]', '', 'g'), LENGTH($2)) = $2
+         OR RIGHT(regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g'), LENGTH($2)) = $2
        )
-     ORDER BY created_at ASC
+     ORDER BY
+       CASE
+         WHEN regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g') = $1
+           OR regexp_replace(COALESCE(mobile_number, ''), '[^0-9]', '', 'g') = $1 THEN 0
+         ELSE 1
+       END,
+       created_at ASC
      LIMIT 1`,
-    [normalized10]
+    [digits, suffix]
   );
 
   const member = rows[0];
@@ -320,6 +336,7 @@ async function sendToAllActiveMembers({ title, body, type = 'GENERAL', whatsappT
 
 module.exports = {
   getPublicConfig,
+  getMemberPreviewForOptIn,
   subscribeByMobile,
   subscribeForMember,
   getOptInStats,
