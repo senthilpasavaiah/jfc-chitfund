@@ -54,7 +54,8 @@ export default function MembersPage() {
           client.get('/members', { params: { page: index + 2, pageSize, search: search || undefined } })
         )
       );
-      setMembers([...firstPage.data, ...remaining.flatMap((res) => res.data.data)]);
+      const allMembers: Member[] = [...firstPage.data, ...remaining.flatMap((res) => res.data.data)];
+      setMembers(allMembers.filter((m) => m.status !== 'INACTIVE'));
     } catch (err: any) {
       setListError(getApiErrorMessage(err, 'Could not load members.'));
     } finally {
