@@ -373,7 +373,38 @@ export default function NotificationsPage() {
           </div>
 
           <div className="rounded-lg border border-line bg-paper/60 px-3 py-2 text-sm text-ink-muted">
-            <span className="font-medium text-ink">Channel:</span> Portal
+            <span className="font-medium text-ink">Channel:</span> Portal + Push Notification
+          </div>
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-ink-muted">Quick professional templates (optional):</span>
+            <div className="flex flex-wrap gap-2">
+              {[
+                {
+                  label: '🎂 Birthday Wish',
+                  subject: 'Warm Birthday Wishes from JFC!',
+                  body: 'Wishing you a very Happy Birthday filled with good health, happiness, and success! — Jolly Friends Club',
+                },
+                {
+                  label: '🎉 Special / Festival Wish',
+                  subject: 'Warm Wishes from Jolly Friends Club',
+                  body: 'Wishing you and your family joy, peace, and prosperity on this special occasion! — Jolly Friends Club',
+                },
+                {
+                  label: '📢 Club Update',
+                  subject: 'JFC Club Announcement',
+                  body: 'Dear Member, we have an important update from Jolly Friends Club. Please tap to view or message Admin on WhatsApp.',
+                },
+              ].map((tpl) => (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, subject: tpl.subject, body: tpl.body }))}
+                  className="rounded-full border border-line bg-paper px-3 py-1 text-xs font-medium text-navy hover:bg-navy/5 cursor-pointer"
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
           </div>
           <input
             placeholder="Subject (optional)"
@@ -390,7 +421,7 @@ export default function NotificationsPage() {
             className="w-full rounded-lg border border-line px-3 py-2 text-sm"
           />
           <p className="text-xs text-ink-muted">
-            This logs the message inside the JFC portal. External delivery is not enabled yet.
+            Sends to the JFC Portal and as a Web Push Notification to opted-in members (tapping opens WhatsApp).
           </p>
           {formError && <p className="text-sm text-danger">{formError}</p>}
           <button

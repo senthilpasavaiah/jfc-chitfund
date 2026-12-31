@@ -12,7 +12,7 @@ router.get('/summary', async (req, res) => {
   const [members, classicPaymentsThisMonth, expensesThisMonth, pendingSummary, growth] = await Promise.all([
     query(`SELECT
              COUNT(*) FILTER (WHERE status = 'ACTIVE')::int AS active,
-             COUNT(*)::int AS total
+             COUNT(*) FILTER (WHERE status != 'INACTIVE')::int AS total
            FROM members`),
     query(`SELECT COALESCE(SUM(amount), 0)::float AS total
            FROM payments

@@ -127,7 +127,7 @@ async function runPaymentReminders(now = new Date()) {
         .map((item) => `Contribution ${item.slotNumber ?? '-'} — ₹${item.amount.toLocaleString('en-IN')}`)
         .join('; ');
 
-      const subject = `${chit.ref_number} - ${monthLabel} payment reminder`;
+      const subject = `${chit.ref_number} • ${monthLabel} Payment Reminder`;
       const { rows: alreadySent } = await query(
         `SELECT 1
          FROM notifications
@@ -146,11 +146,11 @@ async function runPaymentReminders(now = new Date()) {
         channel: 'WHATSAPP',
         type: 'PAYMENT_REMINDER',
         subject,
-        body: `Your ${monthLabel} payment for ${chit.ref_number} is pending. Pending contributions: ${contributionLines}. Total pending: ₹${pendingTotal.toLocaleString('en-IN')}. If you pay all listed contributions together, one cumulative payment can cover them all; the system will record each contribution separately. Please complete the payment by the 15th.\n\nWhatsApp actions: use the buttons, or reply PAY_LATER if you need more time.`,
+        body: `Payment reminder: Your ${monthLabel} contribution for ${chit.ref_number} (${contributionLines}) is pending — Total: ₹${pendingTotal.toLocaleString('en-IN')}. Please ignore this message if you have already paid.`,
         createdById: adminId,
         metadata: {
-          pushTitle: `${chit.ref_number} • ${monthLabel} Due`,
-          pushBody: `Pending: ₹${pendingTotal.toLocaleString('en-IN')} (${member.pendingContributions.length} ${member.pendingContributions.length === 1 ? 'chit' : 'chits'}). Please pay by 15th.`,
+          pushTitle: `${chit.ref_number} • ${monthLabel} Payment Reminder`,
+          pushBody: `Pending: ₹${pendingTotal.toLocaleString('en-IN')}. Please pay at the earliest. Ignore if already paid.`,
           bodyParameters: [member.name || '', pendingTotal.toLocaleString('en-IN'), chit.ref_number || '', monthLabel || ''],
           buttonPayloads: [
             `JFC_ACTION:${chit.id}:${monthIndex}:NOT_YET`,
