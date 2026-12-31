@@ -406,8 +406,10 @@ export default function ChitDetailPanel({ chitId, onDeleted, onRequestClose }: C
               <div className="h-1 bg-success rounded-full" style={{ width: `${m.capacity ? (m.paidCount / m.capacity) * 100 : 0}%` }} />
             </div>
             <div className="text-[11px] text-ink-muted">{m.paidCount}/{m.capacity} paid</div>
-            <div className="text-[10px] px-1.5 py-0.5 rounded mt-1 inline-block w-fit" style={{ visibility: m.monthIndex === 1 ? 'visible' : 'hidden' }}>
-              <span className="bg-gold/20 text-gold-dim px-1.5 py-0.5 rounded">🏆 Jolly Fri...</span>
+            <div className="text-[10px] mt-1 w-full" style={{ visibility: m.drawnBy ? 'visible' : 'hidden' }} title={m.drawnBy || undefined}>
+              <span className="block max-w-full truncate bg-gold/20 text-gold-dim px-1.5 py-0.5 rounded font-medium">
+                🏆 {m.drawnBy || '—'}
+              </span>
             </div>
           </button>
         ))}

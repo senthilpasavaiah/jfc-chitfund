@@ -485,9 +485,9 @@ async function togglePaid(chitId, monthIndex, memberId, chitMemberId) {
   );
   const current = rows[0]?.paid || false;
   await query(
-    `INSERT INTO chit_month_payments (chit_month_data_id, member_id, chit_member_id, paid)
-     VALUES ($1,$2,$3,$4)
-     ON CONFLICT (chit_month_data_id, chit_member_id) WHERE chit_member_id IS NOT NULL DO UPDATE SET paid = EXCLUDED.paid`,
+    `INSERT INTO chit_month_payments (chit_month_data_id, member_id, chit_member_id, paid, auto_paid)
+     VALUES ($1,$2,$3,$4,FALSE)
+     ON CONFLICT (chit_month_data_id, chit_member_id) WHERE chit_member_id IS NOT NULL DO UPDATE SET paid = EXCLUDED.paid, auto_paid = FALSE`,
     [md.id, memberId, slot.id, !current]
   );
 }
@@ -499,11 +499,48 @@ async function payForMonth(chitId, monthIndex, memberId, chitMemberId) {
   assertPaymentRequired(md, memberId);
   const slot = await resolvePaymentSlot(chitId, memberId, chitMemberId);
   await query(
-    `INSERT INTO chit_month_payments (chit_month_data_id, member_id, chit_member_id, paid)
-     VALUES ($1,$2,$3,TRUE)
-     ON CONFLICT (chit_month_data_id, chit_member_id) WHERE chit_member_id IS NOT NULL DO UPDATE SET paid = TRUE`,
+    `INSERT INTO chit_month_payments (chit_month_data_id, member_id, chit_member_id, paid, auto_paid)
+     VALUES ($1,$2,$3,TRUE,FALSE)
+     ON CONFLICT (chit_month_data_id, chit_member_id) WHERE chit_member_id IS NOT NULL DO UPDATE SET paid = TRUE, auto_paid = FALSE`,
     [md.id, memberId, slot.id]
   );
+}
+
+/**
+ * Automatically marks every non-drawer participant of a chit month Paid when
+ * the drawer is announced. Existing manually-paid rows (paid=TRUE, auto_paid=FALSE)
+ * keep auto_paid=FALSE; legacy member-level paid rows are respected without
+ * inserting duplicate slot rows.
+ */
+async function autoMarkAllPaidForMonth(chitId, monthIndex, drawerMemberId) {
+  if (monthIndex === CLUB_SLOT_INDEX || !drawerMemberId) return;
+  const chit = await getById(chitId);
+  const monthDataByIndex = await ensureMonthData(chit);
+  const md = monthDataByIndex.get(monthIndex);
+  const participants = await getParticipants(chitId);
+  const obligatedSlots = participants.filter((p) => p.member_id !== drawerMemberId);
+  if (!obligatedSlots.length) return;
+
+  const { rows: legacyRows } = await query(
+    `SELECT member_id FROM chit_month_payments
+     WHERE chit_month_data_id = $1 AND chit_member_id IS NULL AND paid = TRUE`,
+    [md.id]
+  );
+  const legacyPaidMembers = new Set(legacyRows.map((r) => r.member_id));
+
+  await withTransaction(async (client) => {
+    for (const slot of obligatedSlots) {
+      if (legacyPaidMembers.has(slot.member_id)) continue;
+      await client.query(
+        `INSERT INTO chit_month_payments (chit_month_data_id, member_id, chit_member_id, paid, auto_paid)
+         VALUES ($1,$2,$3,TRUE,TRUE)
+         ON CONFLICT (chit_month_data_id, chit_member_id) WHERE chit_member_id IS NOT NULL DO UPDATE SET
+           paid = TRUE,
+           auto_paid = CASE WHEN chit_month_payments.paid THEN chit_month_payments.auto_paid ELSE TRUE END`,
+        [md.id, slot.member_id, slot.id]
+      );
+    }
+  });
 }
 
 /**
@@ -519,20 +556,21 @@ async function markAllPaidForMonth(chitId, monthIndex) {
   const chit = await getById(chitId);
   const monthDataByIndex = await ensureMonthData(chit);
   const md = monthDataByIndex.get(monthIndex);
+  const allParticipants = await getParticipants(chitId);
   const uniqueParticipantIds = [...new Set(
-    (await getParticipants(chitId))
+    allParticipants
       .map((participant) => participant.member_id)
       .filter((memberId) => memberId !== md.drawn_by_member_id)
   )];
 
   await withTransaction(async (client) => {
     for (const memberId of uniqueParticipantIds) {
-      const slots = (await getParticipants(chitId)).filter((p) => p.member_id === memberId);
+      const slots = allParticipants.filter((p) => p.member_id === memberId);
       for (const slot of slots) {
         await client.query(
-          `INSERT INTO chit_month_payments (chit_month_data_id, member_id, chit_member_id, paid)
-           VALUES ($1,$2,$3,TRUE)
-           ON CONFLICT (chit_month_data_id, chit_member_id) DO UPDATE SET paid = TRUE`,
+          `INSERT INTO chit_month_payments (chit_month_data_id, member_id, chit_member_id, paid, auto_paid)
+           VALUES ($1,$2,$3,TRUE,FALSE)
+           ON CONFLICT (chit_month_data_id, chit_member_id) WHERE chit_member_id IS NOT NULL DO UPDATE SET paid = TRUE, auto_paid = FALSE`,
           [md.id, memberId, slot.id]
         );
       }
@@ -577,6 +615,7 @@ async function assignDraw(chitId, monthIndex, memberId, actingUserId, replaceExi
   await query(`UPDATE chit_month_data SET drawn_by_member_id = $1, shuffled = FALSE WHERE id = $2`, [memberId || null, md.id]);
 
   if (memberId) {
+    await autoMarkAllPaidForMonth(chitId, monthIndex, memberId);
     const winnerName = await getMemberName(memberId);
     const monthLabel = chitMonthLabel(chit.start_date, monthIndex);
     const { rows: allActiveMembers } = await query(
@@ -627,6 +666,7 @@ async function recallDraw(chitId, monthIndex, actingUserId) {
   // from, so recalling here is immediately consistent everywhere with no
   // separate "state" to fall out of sync.
   await query(`UPDATE chit_month_data SET drawn_by_member_id = NULL, shuffled = FALSE WHERE id = $1`, [md.id]);
+  await query(`DELETE FROM chit_month_payments WHERE chit_month_data_id = $1 AND auto_paid = TRUE`, [md.id]);
 
   const monthLabel = chitMonthLabel(chit.start_date, monthIndex);
   // Notify only the members of this chit that the current draw assignment was recalled.
@@ -729,6 +769,7 @@ async function performShuffle(chitId, monthIndex, memberIds, actingUserId) {
 
   const winnerId = uniqueMemberIds[Math.floor(Math.random() * uniqueMemberIds.length)];
   await query(`UPDATE chit_month_data SET drawn_by_member_id = $1, shuffled = TRUE WHERE id = $2`, [winnerId, md.id]);
+  await autoMarkAllPaidForMonth(chitId, monthIndex, winnerId);
   const winnerName = await getMemberName(winnerId);
 
   const monthLabel = chitMonthLabel(chit.start_date, monthIndex);

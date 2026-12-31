@@ -87,7 +87,8 @@ async function runPaymentReminders(now = new Date()) {
     const { rows: participants } = await query(
       `SELECT cm.id AS chit_member_id, cm.member_id, cm.slot_number,
               m.name, m.whatsapp_number, m.mobile_number,
-              COALESCE(cmp.paid, FALSE) AS paid
+              COALESCE(cmp.paid, FALSE) AS paid,
+              COALESCE(cmp.auto_paid, FALSE) AS auto_paid
        FROM chit_members cm
        JOIN members m ON m.id = cm.member_id
        LEFT JOIN chit_month_payments cmp
@@ -109,8 +110,11 @@ async function runPaymentReminders(now = new Date()) {
     const legacyPaidMembers = new Set(legacyPaid.rows.map((r) => r.member_id));
     const grouped = new Map();
     for (const participant of participants) {
-      const paid = participant.paid || legacyPaidMembers.has(participant.member_id);
-      if (paid) continue;
+      // Keep sending 1st-15th reminders even after the drawer auto-enables Paid.
+      // Stop reminders only when payment is manually confirmed (paid=TRUE, auto_paid=FALSE)
+      // or covered by a legacy member-level paid row.
+      const manuallyPaid = (participant.paid && !participant.auto_paid) || legacyPaidMembers.has(participant.member_id);
+      if (manuallyPaid) continue;
       if (!grouped.has(participant.member_id)) {
         grouped.set(participant.member_id, { ...participant, pendingContributions: [] });
       }

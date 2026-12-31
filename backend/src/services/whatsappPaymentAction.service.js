@@ -27,7 +27,8 @@ async function getPendingContributions(memberId, chitId, monthIndex) {
 
   const { rows } = await query(
     `SELECT cm.id AS chit_member_id, cm.slot_number, cm.member_id,
-            COALESCE(cmp.paid, FALSE) AS paid
+            COALESCE(cmp.paid, FALSE) AS paid,
+            COALESCE(cmp.auto_paid, FALSE) AS auto_paid
      FROM chit_members cm
      LEFT JOIN chit_month_payments cmp
        ON cmp.chit_month_data_id = $1 AND cmp.chit_member_id = cm.id
@@ -47,7 +48,7 @@ async function getPendingContributions(memberId, chitId, monthIndex) {
   return {
     monthDataId: monthData.id,
     contributions: rows
-      .filter((row) => !row.paid && !legacyPaid)
+      .filter((row) => !(row.paid && !row.auto_paid) && !legacyPaid)
       .map((row) => ({
         chitMemberId: row.chit_member_id,
         slotNumber: row.slot_number,

@@ -108,7 +108,8 @@ async function submitProof({ chitId, monthIndex, memberId, chitMemberIds = [], i
      FROM chit_month_payments
      WHERE chit_month_data_id = $1
        AND chit_member_id = ANY($2::uuid[])
-       AND paid = TRUE`,
+       AND paid = TRUE
+       AND auto_paid = FALSE`,
     [monthData.id, selectedSlotIds]
   );
   const paidSlotIds = new Set(paidRows.map((row) => row.chit_member_id));
