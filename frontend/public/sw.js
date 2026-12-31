@@ -2,7 +2,7 @@ self.addEventListener('push', (event) => {
   let payload = {
     title: 'JFC Chit Fund',
     body: 'You have a new notification.',
-    url: 'https://wa.me/919886913229',
+    url: 'https://api.whatsapp.com/send?phone=919886913229',
     tag: 'jfc-notification',
   };
 
@@ -35,7 +35,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification?.data?.url || 'https://wa.me/919886913229';
+  const targetUrl = event.notification?.data?.url || 'https://api.whatsapp.com/send?phone=919886913229';
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {

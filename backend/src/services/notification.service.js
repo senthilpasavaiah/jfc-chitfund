@@ -84,9 +84,7 @@ async function dispatch({ memberId, channel, type, subject = null, body, created
       title: pushTitle,
       body: pushBody,
       type,
-      whatsappText: type === 'PAYMENT_REMINDER'
-        ? `Hi, I received the JFC Chit Fund payment reminder (${subject || 'Monthly Chit'}).`
-        : `${subject ? `${subject}: ` : ''}${body}`,
+      whatsappText: `*${pushTitle}*\n${pushBody}\n\nReply: `,
     });
   }
 

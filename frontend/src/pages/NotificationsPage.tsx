@@ -429,7 +429,7 @@ export default function NotificationsPage() {
             disabled={sending || selectedCount === 0}
             className="rounded-lg bg-gold text-navy px-4 py-2 text-sm font-medium disabled:opacity-50"
           >
-            {sending ? 'Creating…' : 'Create notification'}
+            {sending ? 'Sending…' : 'Send notification'}
           </button>
         </form>
       )}

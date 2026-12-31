@@ -16,8 +16,8 @@ function getAdminWhatsappNumber() {
 
 function buildWhatsAppUrl(message) {
   const phone = getAdminWhatsappNumber();
-  const text = String(message || 'Hi, I received a notification from JFC Chit Fund.');
-  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  const text = String(message || 'JFC Chit Fund Notification\n\nReply: ');
+  return `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`;
 }
 
 function normalizeDigits(value) {
@@ -272,7 +272,8 @@ async function sendToMember({ memberId, title, body, type = 'GENERAL', whatsappT
        WHERE member_id = $1 AND is_active = TRUE`,
       [memberId]
     );
-    const url = buildWhatsAppUrl(whatsappText || `${title ? `${title}: ` : ''}${body}`);
+    const defaultText = `*${title || 'JFC Chit Fund'}*\n${body || ''}\n\nReply: `;
+    const url = buildWhatsAppUrl(whatsappText || defaultText);
     return await sendToSubscriptions(rows, {
       title,
       body,
@@ -298,7 +299,8 @@ async function sendToMembers({ memberIds, title, body, type = 'GENERAL', whatsap
          AND ps.is_active = TRUE`,
       [memberIds]
     );
-    const url = buildWhatsAppUrl(whatsappText || `${title ? `${title}: ` : ''}${body}`);
+    const defaultText = `*${title || 'JFC Chit Fund'}*\n${body || ''}\n\nReply: `;
+    const url = buildWhatsAppUrl(whatsappText || defaultText);
     return await sendToSubscriptions(rows, {
       title,
       body,
@@ -321,7 +323,8 @@ async function sendToAllActiveMembers({ title, body, type = 'GENERAL', whatsappT
        WHERE m.status != 'INACTIVE'
          AND ps.is_active = TRUE`
     );
-    const url = buildWhatsAppUrl(whatsappText || `${title ? `${title}: ` : ''}${body}`);
+    const defaultText = `*${title || 'JFC Chit Fund'}*\n${body || ''}\n\nReply: `;
+    const url = buildWhatsAppUrl(whatsappText || defaultText);
     return await sendToSubscriptions(rows, {
       title,
       body,
