@@ -311,9 +311,10 @@ async function currentPendingSummary() {
 }
 
 /** Collection summary used by Reports; it includes actual member payments but never treats them as Association profit. */
-async function collectionSummary({ from, to } = {}) {
-  const result = await paymentOverview({ from, to, status: 'ALL' }, false);
+async function collectionSummary({ from, to, chitId } = {}) {
+  const result = await paymentOverview({ from, to, chitId: chitId || null, status: 'ALL' }, false);
   const byChit = new Map();
+  const pendingMembers = [];
   for (const row of result.rows) {
     const item = byChit.get(row.chitId) || { chitId: row.chitId, chitRef: row.chitRef, expected: 0, collected: 0, pending: 0, overdue: 0 };
     item.expected += row.expected;
@@ -321,8 +322,28 @@ async function collectionSummary({ from, to } = {}) {
     item.pending += row.status === 'PAID' ? 0 : row.balance;
     item.overdue += row.status === 'OVERDUE' ? row.balance : 0;
     byChit.set(row.chitId, item);
+
+    if (row.status !== 'PAID' && row.status !== 'UPCOMING' && row.balance > 0) {
+      pendingMembers.push({
+        chitId: row.chitId,
+        chitRef: row.chitRef,
+        memberId: row.memberId,
+        memberName: row.memberName,
+        mobileNumber: row.mobileNumber,
+        monthIndex: row.monthIndex,
+        monthLabel: row.monthLabel,
+        dueDate: row.dueDate,
+        status: row.status,
+        balance: row.balance,
+      });
+    }
   }
-  return { ...result.summary, byChit: Array.from(byChit.values()) };
+  pendingMembers.sort((a, b) =>
+    String(a.chitRef).localeCompare(String(b.chitRef)) ||
+    a.monthIndex - b.monthIndex ||
+    String(a.memberName).localeCompare(String(b.memberName))
+  );
+  return { ...result.summary, byChit: Array.from(byChit.values()), pendingMembers };
 }
 
 module.exports = {

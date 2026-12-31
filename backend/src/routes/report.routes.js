@@ -12,6 +12,9 @@ const rules = [
   queryValidator('period').optional().isIn(['monthly', 'quarterly', 'half-yearly', 'yearly', 'historical']),
   queryValidator('from').optional().isISO8601(),
   queryValidator('to').optional().isISO8601(),
+  queryValidator('chitId').optional().isUUID(),
+  queryValidator('view').optional().isIn(['full', 'income', 'expenses', 'chits', 'collections']),
+  queryValidator('includePending').optional().isIn(['true', 'false', '1', '0']),
 ];
 
 router.get('/', rules, validate, async (req, res) => {
